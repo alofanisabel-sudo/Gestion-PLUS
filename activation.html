@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#1e40af">
+<title>Activer Gestion Plus</title>
+<link rel="manifest" href="manifest.webmanifest">
+<style>
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:20px 16px;background:#1e40af;font-family:system-ui,-apple-system,Roboto,sans-serif;color:#171b26}
+main{width:100%;max-width:420px;background:#fff;border-radius:18px;padding:28px 22px}
+header{display:flex;gap:12px;align-items:center;margin-bottom:22px}
+header img{width:52px;height:52px;border-radius:12px}
+header b{display:block;font-size:20px}
+header span,small{color:#687083;font-size:14px;line-height:1.5}
+h1{font-size:22px;margin:0 0 6px}
+p{line-height:1.5}
+label{display:block;font-weight:600;margin:18px 0 6px}
+input,button{width:100%;font:inherit;border-radius:10px;padding:14px}
+input{border:1px solid #cbd3e3;letter-spacing:.04em}
+button{margin-top:14px;border:0;background:#2563eb;color:#fff;font-weight:700}
+button:disabled{opacity:.6}
+input:focus-visible,button:focus-visible{outline:3px solid #93b4ff;outline-offset:1px}
+.boite{border-radius:10px;padding:12px 14px;font-size:15px;line-height:1.45;margin-top:14px;background:#eaf0ff}
+.erreur{background:#fdecec;color:#9b1c1c}
+.alerte{background:#fff4e0;color:#8a5300}
+[hidden]{display:none}
+</style>
+</head>
+<body>
+<main>
+  <header><img src="logo-192.png" alt=""><div><b>Gestion Plus</b><span>La gestion, en plus simple.</span></div></header>
+  <h1>Activez votre licence</h1>
+  <p>Saisissez la clé reçue par e-mail après votre achat.</p>
+  <div id="navigateur" class="boite alerte" hidden>Ouvrez d'abord ce lien dans <b>Chrome</b> (ou Safari sur iPhone). Une licence s'active sur un seul appareil.</div>
+  <form id="formulaire">
+    <label for="cle">Clé de licence</label>
+    <input id="cle" required autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX-XXXX-XXXX">
+    <button id="bouton">Activer</button>
+  </form>
+  <div id="message" class="boite" role="status" aria-live="polite" hidden></div>
+  <p><small>Vos données de gestion restent sur cet appareil. Un refus de licence ne les efface pas.</small></p>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const MOTIFS = {
+  revoquee: 'Cette licence a été révoquée. Contactez le vendeur.',
+  expiree: 'Cette licence a expiré.',
+  autre_appareil: 'Cette licence est déjà utilisée sur un autre appareil. Contactez le vendeur.',
+  cle_invalide: 'Clé introuvable. Vérifiez la clé reçue par e-mail.',
+  autre_produit: 'Cette clé ne correspond pas à Gestion Plus.',
+  hors_ligne: 'Connectez-vous à Internet pour vérifier votre licence, puis réessayez.',
+};
+function afficher(texte, erreur) {
+  $('message').textContent = texte;
+  $('message').className = 'boite' + (erreur ? ' erreur' : '');
+  $('message').hidden = !texte;
+}
+function identifiant() {
+  // gp_test_appareil : reprise de l'appareil utilisé pendant les essais.
+  let id = localStorage.getItem('gp_appareil') || localStorage.getItem('gp_test_appareil');
+  if (!id) {
+    const o = crypto.getRandomValues(new Uint8Array(20));
+    id = 'gp-' + Array.from(o, (n) => n.toString(16).padStart(2, '0')).join('');
+  }
+  localStorage.setItem('gp_appareil', id);
+  return id;
+}
+async function appeler(chemin, corps) {
+  const r = await fetch(chemin, { method: 'POST', cache: 'no-store', signal: AbortSignal.timeout(20000),
+    headers: corps ? { 'content-type': 'application/json' } : {}, body: corps && JSON.stringify(corps) });
+  return r.json();
+}
+function ouvrir(d) {
+  localStorage.setItem('gp_licence', JSON.stringify({ jusqu: d.jusqu, vu: Date.now() }));
+  location.replace('/');
+}
+// Déjà activé : on revérifie sans redemander la clé.
+async function reprendre() {
+  const motif = new URLSearchParams(location.search).get('motif');
+  if (MOTIFS[motif]) afficher(MOTIFS[motif], true);
+  try {
+    const d = await appeler('/api/session');
+    if (d.ok) return ouvrir(d);
+    if (d.code !== 'non_active') afficher(d.message, true);
+  } catch {
+    afficher(MOTIFS.hors_ligne, true);
+  }
+}
+$('formulaire').onsubmit = async (e) => {
+  e.preventDefault();
+  $('bouton').disabled = true;
+  afficher('Vérification en cours…');
+  try {
+    const d = await appeler('/api/activate', { cle: $('cle').value.trim(), appareil: identifiant() });
+    if (!d.ok) return afficher(d.message, true);
+    const session = await appeler('/api/session');
+    if (session.ok) return ouvrir(session);
+    afficher(session.code === 'non_active' ? 'Autorisez les cookies pour ce site, puis réessayez.' : session.message, true);
+  } catch {
+    afficher('Activation impossible. Vérifiez votre connexion et réessayez.', true);
+  } finally {
+    $('bouton').disabled = false;
+  }
+};
+if (/; wv\)|FBAN|FBAV|Instagram|WhatsApp|Line\//.test(navigator.userAgent)) $('navigateur').hidden = false;
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+addEventListener('online', reprendre);
+reprendre();
+</script>
+</body>
+</html>
